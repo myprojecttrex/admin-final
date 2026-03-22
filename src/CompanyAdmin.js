@@ -5710,10 +5710,24 @@ export default function CompanyAdmin({ user, onLogout }) {
     const [drivers, setDrivers] = useState([]);
     const [routes, setRoutes] = useState([]);
     const [trips, setTrips] = useState([]);
-    const [company, setCompany] = useState(COMPANY);
+    const [company, setCompany] = useState(() => ({
+        ...COMPANY,
+        name: user?.company_name || COMPANY.name,
+        id: user?.company_id ? `COMP-${String(user.company_id).padStart(3, "0")}` : COMPANY.id,
+        email: user?.email || COMPANY.email,
+    }));
     const [toast, setToast] = useState(null);
     const [sidebarOpen, setSidebar] = useState(true);
     const [liveCount, setLiveCount] = useState(0);
+
+    useEffect(() => {
+        setCompany((prev) => ({
+            ...prev,
+            name: user?.company_name || prev.name,
+            id: user?.company_id ? `COMP-${String(user.company_id).padStart(3, "0")}` : prev.id,
+            email: user?.email || prev.email,
+        }));
+    }, [user]);
 
     // Helper: detect expired/invalid token and auto-logout
     const handleTokenError = (res) => {

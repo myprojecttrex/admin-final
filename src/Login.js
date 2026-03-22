@@ -14,7 +14,7 @@ export default function Login({ onLogin }) {
     e.preventDefault();
     setError("");
     if (!form.username || !form.password) {
-      setError("Please enter username and password.");
+      setError("Please enter user ID and password.");
       return;
     }
     setLoading(true);
@@ -27,7 +27,6 @@ export default function Login({ onLogin }) {
 
   const hints = [
     { role: "Main Admin", username: "admin1", pw: "pass123", initial: "M", color: "#4f46e5" },
-    { role: "Company Admin", username: "companyadmin", pw: "admin123", initial: "C", color: "#10b981" },
   ];
 
   const inputStyle = {
@@ -92,20 +91,20 @@ export default function Login({ onLogin }) {
         <div style={{ width: "100%", maxWidth: 380 }}>
 
           <h2 style={{ fontSize: 26, fontWeight: 800, color: "#0f172a", margin: "0 0 6px", cursor: "default" }}>Welcome Back</h2>
-          <p style={{ color: "#64748b", marginBottom: 32, fontSize: 14, cursor: "default" }}>Sign in with your admin username</p>
+          <p style={{ color: "#64748b", marginBottom: 32, fontSize: 14, cursor: "default" }}>Sign in with your main admin username or company admin user ID</p>
 
           <form onSubmit={handleSubmit}>
 
             {/* Username */}
             <div style={{ marginBottom: 16 }}>
-              <label style={{ fontSize: 12, fontWeight: 700, color: "#64748b", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: .5 }}>Username</label>
+              <label style={{ fontSize: 12, fontWeight: 700, color: "#64748b", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: .5 }}>Username / User ID</label>
               <div style={{ position: "relative" }}>
                 <svg style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", width: 16, height: 16 }} viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" />
                 </svg>
                 <input
                   name="username" type="text" value={form.username} onChange={handleChange}
-                  placeholder="Enter username" autoComplete="off"
+                  placeholder="Enter main admin username or company admin user ID" autoComplete="off"
                   style={inputStyle}
                   onFocus={e => { e.target.style.borderColor = "#4f46e5"; e.target.style.boxShadow = "0 0 0 3px rgba(79,70,229,.1)"; }}
                   onBlur={e => { e.target.style.borderColor = "#e2e8f0"; e.target.style.boxShadow = "none"; }}
@@ -163,7 +162,7 @@ export default function Login({ onLogin }) {
           {/* Demo credential hints */}
           <div style={{ marginTop: 28 }}>
             <div style={{ fontSize: 11, color: "#94a3b8", textAlign: "center", marginBottom: 12, fontWeight: 600, textTransform: "uppercase", letterSpacing: 1 }}>
-              Demo Accounts
+              Quick Fill
             </div>
             {hints.map(h => (
               <button
