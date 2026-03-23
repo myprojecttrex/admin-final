@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  BusFront,
   Building2,
   CheckCircle2,
   Copy,
+  FileText,
   LayoutDashboard,
   LogOut,
   Plus,
@@ -12,6 +14,21 @@ import {
   Search,
   Users,
 } from "lucide-react";
+import { jsPDF } from "jspdf";
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { API_URL } from "./config/api";
 
 const COLORS = {
@@ -32,6 +49,7 @@ const TABS = [
   { key: "dashboard", label: "Dashboard", Icon: LayoutDashboard },
   { key: "companies", label: "Companies", Icon: Building2 },
   { key: "admins", label: "Company Admins", Icon: Users },
+  { key: "reports", label: "Reports", Icon: FileText },
   { key: "trips", label: "Trip Monitor", Icon: Radio },
 ];
 
@@ -81,6 +99,163 @@ function formatDateTime(value) {
   } catch {
     return value;
   }
+}
+
+const REPORT_PERIODS = [
+  { key: "daily", label: "Daily" },
+  { key: "weekly", label: "Weekly" },
+  { key: "monthly", label: "Monthly" },
+];
+
+const CHART_COLORS = ["#4f46e5", "#06b6d4", "#16a34a", "#f59e0b", "#ef4444", "#8b5cf6"];
+
+function getTripDate(trip) {
+  const rawValue = trip.created_at || trip.activated_at || trip.updated_at || trip.date;
+  const parsed = rawValue ? new Date(rawValue) : new Date();
+  return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+}
+
+function getPeriodStart(period) {
+  const now = new Date();
+  const start = new Date(now);
+
+  if (period === "daily") {
+    start.setHours(0, 0, 0, 0);
+    return start;
+  }
+
+  if (period === "weekly") {
+    start.setDate(now.getDate() - 6);
+    start.setHours(0, 0, 0, 0);
+    return start;
+  }
+
+  start.setDate(1);
+  start.setHours(0, 0, 0, 0);
+  return start;
+}
+
+function filterTripsByPeriod(trips, period) {
+  const start = getPeriodStart(period);
+  return trips
+    .filter((trip) => getTripDate(trip) >= start)
+    .sort((a, b) => getTripDate(b) - getTripDate(a));
+}
+
+function getTripStatusLabel(status) {
+  if (status === "active") return "Active";
+  if (status === "ended" || status === "completed") return "Completed";
+  if (status === "scheduled") return "Scheduled";
+  if (status === "cancelled") return "Cancelled";
+  return status ? String(status).replace(/-/g, " ") : "Unknown";
+}
+
+function buildTrendData(trips, period) {
+  const source = filterTripsByPeriod(trips, period);
+  const groups = new Map();
+
+  source.forEach((trip) => {
+    const date = getTripDate(trip);
+    const key = period === "daily"
+      ? `${String(date.getHours()).padStart(2, "0")}:00`
+      : date.toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+    const current = groups.get(key) || { label: key, trips: 0, completed: 0 };
+    current.trips += 1;
+    current.completed += ["ended", "completed"].includes(trip.status) ? 1 : 0;
+    groups.set(key, current);
+  });
+
+  return Array.from(groups.values());
+}
+
+function buildStatusData(trips) {
+  const counts = new Map();
+
+  trips.forEach((trip) => {
+    const label = getTripStatusLabel(trip.status);
+    counts.set(label, (counts.get(label) || 0) + 1);
+  });
+
+  return Array.from(counts.entries()).map(([name, value]) => ({ name, value }));
+}
+
+function buildCompanyData(trips) {
+  const counts = new Map();
+
+  trips.forEach((trip) => {
+    const key = trip.company_name || "Unknown Company";
+    counts.set(key, (counts.get(key) || 0) + 1);
+  });
+
+  return Array.from(counts.entries())
+    .map(([name, tripsCount]) => ({ name, trips: tripsCount }))
+    .sort((a, b) => b.trips - a.trips)
+    .slice(0, 6);
+}
+
+function buildMainAdminReport(trips, period) {
+  const filteredTrips = filterTripsByPeriod(trips, period);
+  const completedTrips = filteredTrips.filter((trip) => ["ended", "completed"].includes(trip.status)).length;
+  const activeTrips = filteredTrips.filter((trip) => trip.status === "active").length;
+  const passengers = filteredTrips.reduce((sum, trip) => sum + Number(trip.passengers || 0), 0);
+
+  return {
+    filteredTrips,
+    metrics: {
+      totalTrips: filteredTrips.length,
+      completedTrips,
+      activeTrips,
+      passengers,
+      companies: new Set(filteredTrips.map((trip) => trip.company_name).filter(Boolean)).size,
+    },
+    trendData: buildTrendData(trips, period),
+    statusData: buildStatusData(filteredTrips),
+    companyData: buildCompanyData(filteredTrips),
+  };
+}
+
+function downloadPdfReport({ title, subtitle, summaryRows, detailRows, fileName }) {
+  const doc = new jsPDF();
+  let y = 18;
+
+  doc.setFontSize(18);
+  doc.text(title, 14, y);
+  y += 8;
+
+  doc.setFontSize(11);
+  doc.setTextColor(90, 105, 122);
+  doc.text(subtitle, 14, y);
+  y += 12;
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFontSize(13);
+  doc.text("Summary", 14, y);
+  y += 8;
+
+  doc.setFontSize(11);
+  summaryRows.forEach((row) => {
+    doc.text(`${row.label}: ${row.value}`, 16, y);
+    y += 7;
+  });
+
+  y += 4;
+  doc.setFontSize(13);
+  doc.text("Trips", 14, y);
+  y += 8;
+
+  doc.setFontSize(10);
+  detailRows.forEach((row, index) => {
+    const line = `${index + 1}. ${row.tripCode} | ${row.company} | ${row.route} | ${row.status} | ${row.date}`;
+    const wrapped = doc.splitTextToSize(line, 180);
+    if (y + wrapped.length * 6 > 280) {
+      doc.addPage();
+      y = 18;
+    }
+    doc.text(wrapped, 16, y);
+    y += wrapped.length * 6 + 2;
+  });
+
+  doc.save(fileName);
 }
 
 function StatusBadge({ active, activeText = "active", inactiveText = "inactive" }) {
@@ -232,9 +407,16 @@ function primaryButton(background, extra = {}) {
   };
 }
 
+function liftCardHandlers(event, entering) {
+  event.currentTarget.style.transform = entering ? "translateY(-4px)" : "translateY(0)";
+  event.currentTarget.style.boxShadow = entering
+    ? "0 26px 55px rgba(15,23,42,.14)"
+    : "0 20px 45px rgba(15,23,42,.08)";
+}
+
 function DashboardTab() {
   const [stats, setStats] = useState(null);
-  const [tripCount, setTripCount] = useState(0);
+  const [trips, setTrips] = useState([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -243,15 +425,19 @@ function DashboardTab() {
       .catch((err) => setError(err.message));
 
     api("/api/admin/trip-monitor")
-      .then((data) => setTripCount((data.trips || []).length))
+      .then((data) => setTrips(data.trips || []))
       .catch(() => {});
   }, []);
 
+  const weeklyTrend = useMemo(() => buildTrendData(trips, "weekly"), [trips]);
+  const statusData = useMemo(() => buildStatusData(trips), [trips]);
+  const companyData = useMemo(() => buildCompanyData(trips), [trips]);
+
   const cards = [
-    { label: "Companies", value: stats?.companies ?? "-", sub: "Registered tenants", tone: "#eef2ff" },
-    { label: "Company Admins", value: stats?.companyAdmins ?? "-", sub: "Active admin accounts", tone: "#ecfeff" },
-    { label: "Drivers", value: stats?.drivers ?? "-", sub: "Company-scoped drivers", tone: "#f0fdf4" },
-    { label: "Live Trips", value: stats?.activeTrips ?? tripCount, sub: "Trip monitor overview", tone: "#fff7ed" },
+    { label: "Companies", value: stats?.companies ?? "-", sub: "Registered tenants", tone: "#eef2ff", Icon: Building2 },
+    { label: "Company Admins", value: stats?.companyAdmins ?? "-", sub: "Active admin accounts", tone: "#ecfeff", Icon: Users },
+    { label: "Drivers", value: stats?.drivers ?? "-", sub: "Company-scoped drivers", tone: "#f0fdf4", Icon: BusFront },
+    { label: "Live Trips", value: stats?.activeTrips ?? trips.length, sub: "Trip monitor overview", tone: "#fff7ed", Icon: Radio },
   ];
 
   return (
@@ -267,7 +453,7 @@ function DashboardTab() {
           Create companies, generate company admin credentials, and monitor every tenant from one place.
         </div>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 18 }}>
-          {["Dashboard", "Companies", "Company Admins", "Trip Monitor"].map((item) => (
+          {["Dashboard", "Companies", "Company Admins", "Reports", "Trip Monitor"].map((item) => (
             <span key={item} style={{ background: "rgba(255,255,255,.14)", border: "1px solid rgba(255,255,255,.18)", padding: "6px 12px", borderRadius: 999, fontSize: 12, fontWeight: 800 }}>
               {item}
             </span>
@@ -283,12 +469,263 @@ function DashboardTab() {
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 16 }}>
         {cards.map((card) => (
-          <div key={card.label} style={{ ...cardStyle, padding: 20, background: card.tone }}>
+          <div
+            key={card.label}
+            style={{ ...cardStyle, padding: 20, background: card.tone, transition: "transform .18s ease, box-shadow .18s ease" }}
+            onMouseEnter={(event) => liftCardHandlers(event, true)}
+            onMouseLeave={(event) => liftCardHandlers(event, false)}
+          >
+            <div style={{ width: 44, height: 44, borderRadius: 14, background: "rgba(255,255,255,.72)", display: "grid", placeItems: "center", color: COLORS.text }}>
+              <card.Icon size={20} />
+            </div>
             <div style={{ fontSize: 12, fontWeight: 800, color: COLORS.muted, textTransform: "uppercase", letterSpacing: .7 }}>{card.label}</div>
             <div style={{ marginTop: 10, fontSize: 34, fontWeight: 900, color: COLORS.text }}>{card.value}</div>
             <div style={{ marginTop: 8, fontSize: 13, color: COLORS.muted }}>{card.sub}</div>
           </div>
         ))}
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 18 }}>
+        <div
+          style={{ ...cardStyle, padding: 20, transition: "transform .18s ease, box-shadow .18s ease" }}
+          onMouseEnter={(event) => liftCardHandlers(event, true)}
+          onMouseLeave={(event) => liftCardHandlers(event, false)}
+        >
+          <div style={{ fontSize: 16, fontWeight: 900, color: COLORS.text }}>Trips This Week</div>
+          <div style={{ marginTop: 6, fontSize: 13, color: COLORS.muted }}>Weekly trip movement with completed-trip comparison across all companies.</div>
+          <div style={{ width: "100%", height: 280, marginTop: 18 }}>
+            <ResponsiveContainer>
+              <AreaChart data={weeklyTrend}>
+                <defs>
+                  <linearGradient id="tripTrendFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.35} />
+                    <stop offset="95%" stopColor="#4f46e5" stopOpacity={0.04} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                <XAxis dataKey="label" tick={{ fill: "#64748b", fontSize: 12 }} />
+                <YAxis tick={{ fill: "#64748b", fontSize: 12 }} />
+                <Tooltip />
+                <Area type="monotone" dataKey="trips" stroke="#4f46e5" fill="url(#tripTrendFill)" strokeWidth={3} />
+                <Area type="monotone" dataKey="completed" stroke="#16a34a" fillOpacity={0} strokeWidth={2} />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div
+          style={{ ...cardStyle, padding: 20, transition: "transform .18s ease, box-shadow .18s ease" }}
+          onMouseEnter={(event) => liftCardHandlers(event, true)}
+          onMouseLeave={(event) => liftCardHandlers(event, false)}
+        >
+          <div style={{ fontSize: 16, fontWeight: 900, color: COLORS.text }}>Trip Status Split</div>
+          <div style={{ marginTop: 6, fontSize: 13, color: COLORS.muted }}>How the overall trip pool is distributed right now.</div>
+          <div style={{ width: "100%", height: 280, marginTop: 18 }}>
+            <ResponsiveContainer>
+              <PieChart>
+                <Pie data={statusData} dataKey="value" nameKey="name" innerRadius={55} outerRadius={90} paddingAngle={3}>
+                  {statusData.map((entry, index) => (
+                    <Cell key={entry.name} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                  ))}
+                </Pie>
+                <Tooltip />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+
+      <div
+        style={{ ...cardStyle, padding: 20, transition: "transform .18s ease, box-shadow .18s ease" }}
+        onMouseEnter={(event) => liftCardHandlers(event, true)}
+        onMouseLeave={(event) => liftCardHandlers(event, false)}
+      >
+        <div style={{ fontSize: 16, fontWeight: 900, color: COLORS.text }}>Top Company Activity</div>
+        <div style={{ marginTop: 6, fontSize: 13, color: COLORS.muted }}>Most active companies by total trips in the current data set.</div>
+        <div style={{ width: "100%", height: 300, marginTop: 18 }}>
+          <ResponsiveContainer>
+            <BarChart data={companyData}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+              <XAxis dataKey="name" tick={{ fill: "#64748b", fontSize: 11 }} />
+              <YAxis tick={{ fill: "#64748b", fontSize: 12 }} />
+              <Tooltip />
+              <Bar dataKey="trips" fill="#16a34a" radius={[10, 10, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ReportsTab() {
+  const [period, setPeriod] = useState("daily");
+  const [trips, setTrips] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setLoading(true);
+    api("/api/admin/trip-monitor")
+      .then((data) => {
+        setTrips(data.trips || []);
+        setError("");
+      })
+      .catch((err) => setError(err.message))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const report = useMemo(() => buildMainAdminReport(trips, period), [trips, period]);
+
+  const downloadPdf = () => {
+    downloadPdfReport({
+      title: `Main Admin ${period[0].toUpperCase()}${period.slice(1)} Report`,
+      subtitle: `Generated on ${new Date().toLocaleString("en-IN")}`,
+      summaryRows: [
+        { label: "Period", value: period },
+        { label: "Total Trips", value: report.metrics.totalTrips },
+        { label: "Completed Trips", value: report.metrics.completedTrips },
+        { label: "Active Trips", value: report.metrics.activeTrips },
+        { label: "Passengers", value: report.metrics.passengers.toLocaleString("en-IN") },
+        { label: "Companies Covered", value: report.metrics.companies },
+      ],
+      detailRows: report.filteredTrips.slice(0, 30).map((trip) => ({
+        tripCode: trip.trip_code || trip.id || "NA",
+        company: trip.company_name || "Unknown",
+        route: `${trip.from_location || "Start"} -> ${trip.to_location || "End"}`,
+        status: getTripStatusLabel(trip.status),
+        date: formatDateTime(trip.created_at),
+      })),
+      fileName: `main-admin-${period}-report.pdf`,
+    });
+  };
+
+  return (
+    <div style={{ display: "grid", gap: 18 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 16, flexWrap: "wrap", alignItems: "flex-start" }}>
+        <div>
+          <div style={{ fontSize: 28, fontWeight: 900, color: COLORS.text }}>Reports</div>
+          <div style={{ marginTop: 6, fontSize: 14, color: COLORS.muted }}>
+            Daily, weekly, and monthly trip reports for every tenant company.
+          </div>
+        </div>
+
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+          <div style={{ ...cardStyle, padding: 6, display: "flex", gap: 6 }}>
+            {REPORT_PERIODS.map((item) => (
+              <button
+                key={item.key}
+                onClick={() => setPeriod(item.key)}
+                style={primaryButton(period === item.key ? COLORS.accent : "#e2e8f0", {
+                  color: period === item.key ? "white" : COLORS.text,
+                  padding: "10px 14px",
+                })}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <button onClick={downloadPdf} style={primaryButton("#0f172a")}>
+            <FileText size={15} /> Download PDF
+          </button>
+        </div>
+      </div>
+
+      {error ? <ErrorBanner message={error} /> : null}
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 16 }}>
+        {[
+          { label: "Trips", value: report.metrics.totalTrips, sub: "Within selected period", Icon: BusFront },
+          { label: "Completed", value: report.metrics.completedTrips, sub: "Successfully closed trips", Icon: CheckCircle2 },
+          { label: "Active", value: report.metrics.activeTrips, sub: "Currently moving trips", Icon: Radio },
+          { label: "Passengers", value: report.metrics.passengers.toLocaleString("en-IN"), sub: "Passenger count across trips", Icon: Users },
+          { label: "Companies", value: report.metrics.companies, sub: "Companies covered in report", Icon: Building2 },
+        ].map((card) => (
+          <div
+            key={card.label}
+            style={{ ...cardStyle, padding: 18, transition: "transform .18s ease, box-shadow .18s ease" }}
+            onMouseEnter={(event) => liftCardHandlers(event, true)}
+            onMouseLeave={(event) => liftCardHandlers(event, false)}
+          >
+            <div style={{ width: 42, height: 42, borderRadius: 14, background: "#f8fafc", display: "grid", placeItems: "center", color: COLORS.accent }}>
+              <card.Icon size={18} />
+            </div>
+            <div style={{ fontSize: 12, fontWeight: 800, color: COLORS.muted, textTransform: "uppercase", letterSpacing: .8 }}>{card.label}</div>
+            <div style={{ marginTop: 10, fontSize: 30, fontWeight: 900, color: COLORS.text }}>{card.value}</div>
+            <div style={{ marginTop: 8, fontSize: 13, color: COLORS.muted }}>{card.sub}</div>
+          </div>
+        ))}
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 18 }}>
+        <div
+          style={{ ...cardStyle, padding: 20, transition: "transform .18s ease, box-shadow .18s ease" }}
+          onMouseEnter={(event) => liftCardHandlers(event, true)}
+          onMouseLeave={(event) => liftCardHandlers(event, false)}
+        >
+          <div style={{ fontSize: 16, fontWeight: 900, color: COLORS.text }}>Trip Trend</div>
+          <div style={{ marginTop: 6, fontSize: 13, color: COLORS.muted }}>Period-based trip movement with completed-trip comparison.</div>
+          <div style={{ width: "100%", height: 280, marginTop: 18 }}>
+            <ResponsiveContainer>
+              <AreaChart data={report.trendData}>
+                <defs>
+                  <linearGradient id="reportTrendFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.35} />
+                    <stop offset="95%" stopColor="#4f46e5" stopOpacity={0.04} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                <XAxis dataKey="label" tick={{ fill: "#64748b", fontSize: 12 }} />
+                <YAxis tick={{ fill: "#64748b", fontSize: 12 }} />
+                <Tooltip />
+                <Area type="monotone" dataKey="trips" stroke="#4f46e5" fill="url(#reportTrendFill)" strokeWidth={3} />
+                <Area type="monotone" dataKey="completed" stroke="#16a34a" fillOpacity={0} strokeWidth={2} />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div
+          style={{ ...cardStyle, padding: 20, transition: "transform .18s ease, box-shadow .18s ease" }}
+          onMouseEnter={(event) => liftCardHandlers(event, true)}
+          onMouseLeave={(event) => liftCardHandlers(event, false)}
+        >
+          <div style={{ fontSize: 16, fontWeight: 900, color: COLORS.text }}>Company Coverage</div>
+          <div style={{ marginTop: 6, fontSize: 13, color: COLORS.muted }}>Which tenant companies contributed the most trips.</div>
+          <div style={{ width: "100%", height: 280, marginTop: 18 }}>
+            <ResponsiveContainer>
+              <BarChart data={report.companyData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                <XAxis dataKey="name" tick={{ fill: "#64748b", fontSize: 11 }} />
+                <YAxis tick={{ fill: "#64748b", fontSize: 12 }} />
+                <Tooltip />
+                <Bar dataKey="trips" fill="#16a34a" radius={[10, 10, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+
+      <div style={{ ...cardStyle, overflow: "hidden" }}>
+        <DataTable
+          headers={["Trip Code", "Company", "Route", "Driver", "Status", "Created At"]}
+          loading={loading}
+          emptyMessage="No trips found for the selected report period."
+          rowCount={report.filteredTrips.length}
+        >
+          {report.filteredTrips.map((trip) => (
+            <tr key={trip.id || trip.trip_code} style={{ borderTop: `1px solid ${COLORS.border}` }}>
+              <td style={cellStyle()}><code style={pillCode()}>{trip.trip_code || "NA"}</code></td>
+              <td style={cellStyle(true)}>{trip.company_name || "Unknown"}</td>
+              <td style={cellStyle()}>{trip.from_location || "Start"} -&gt; {trip.to_location || "End"}</td>
+              <td style={cellStyle()}>{trip.driver_name || "Unassigned"}</td>
+              <td style={cellStyle()}>
+                <StatusBadge active={trip.status === "active"} activeText={getTripStatusLabel(trip.status)} inactiveText={getTripStatusLabel(trip.status)} />
+              </td>
+              <td style={cellStyle()}>{formatDateTime(trip.created_at)}</td>
+            </tr>
+          ))}
+        </DataTable>
       </div>
     </div>
   );
@@ -783,6 +1220,8 @@ export default function MainAdminPanel({ user, onLogout }) {
         return <CompaniesTab />;
       case "admins":
         return <CompanyAdminsTab />;
+      case "reports":
+        return <ReportsTab />;
       case "trips":
         return <TripMonitorTab />;
       default:

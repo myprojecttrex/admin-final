@@ -4452,9 +4452,25 @@ import { TN_DISTRICTS } from "./config/constants";
 //         </div>
 //     );
 // }
-import React, { useState, useEffect, useRef } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { initializeApp, getApps, getApp } from "firebase/app";
 import { getDatabase, ref, onValue, set, get } from "firebase/database";
+import { jsPDF } from "jspdf";
+import { BusFront, CheckCircle2, FileText, Radio, Route, Users } from "lucide-react";
+import {
+    Area,
+    AreaChart,
+    Bar,
+    BarChart,
+    CartesianGrid,
+    Cell,
+    Pie,
+    PieChart,
+    ResponsiveContainer,
+    Tooltip,
+    XAxis,
+    YAxis,
+} from "recharts";
 
 // ── Firebase setup (same project as Driver App) ─────────────
 const _firebaseConfig = {
@@ -4614,6 +4630,167 @@ const PG = {
     srch: { flex: 1, minWidth: 220, padding: "10px 14px", borderRadius: 10, border: "1.5px solid #e2e8f0", fontSize: 14, outline: "none", background: "white" },
 };
 
+const REPORT_PERIOD_OPTIONS = [
+    { key: "daily", label: "Daily" },
+    { key: "weekly", label: "Weekly" },
+    { key: "monthly", label: "Monthly" },
+];
+
+const REPORT_THEME_COLORS = ["#4f46e5", "#06b6d4", "#16a34a", "#f59e0b", "#ef4444", "#8b5cf6"];
+
+function getCompanyTripDate(trip) {
+    const rawValue = trip.created_at || trip.activated_at || trip.updated_at || trip.date;
+    const parsed = rawValue ? new Date(rawValue) : new Date();
+    return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+}
+
+function getCompanyPeriodStart(period) {
+    const now = new Date();
+    const start = new Date(now);
+
+    if (period === "daily") {
+        start.setHours(0, 0, 0, 0);
+        return start;
+    }
+
+    if (period === "weekly") {
+        start.setDate(now.getDate() - 6);
+        start.setHours(0, 0, 0, 0);
+        return start;
+    }
+
+    start.setDate(1);
+    start.setHours(0, 0, 0, 0);
+    return start;
+}
+
+function filterCompanyTripsByPeriod(trips, period) {
+    const start = getCompanyPeriodStart(period);
+    return trips
+        .filter((trip) => getCompanyTripDate(trip) >= start)
+        .sort((a, b) => getCompanyTripDate(b) - getCompanyTripDate(a));
+}
+
+function buildCompanyTrendSeries(trips, period) {
+    const scopedTrips = filterCompanyTripsByPeriod(trips, period);
+    const groups = new Map();
+
+    scopedTrips.forEach((trip) => {
+        const date = getCompanyTripDate(trip);
+        const key = period === "daily"
+            ? `${String(date.getHours()).padStart(2, "0")}:00`
+            : date.toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+        const current = groups.get(key) || { label: key, trips: 0, completed: 0 };
+        current.trips += 1;
+        current.completed += ["ended", "completed"].includes(trip.status) ? 1 : 0;
+        groups.set(key, current);
+    });
+
+    return Array.from(groups.values());
+}
+
+function getDisplayTripStatus(status) {
+    if (status === "active") return "Active";
+    if (status === "ended" || status === "completed") return "Completed";
+    if (status === "scheduled") return "Scheduled";
+    if (status === "cancelled") return "Cancelled";
+    return status ? String(status).replace(/-/g, " ") : "Unknown";
+}
+
+function buildCompanyStatusSeries(trips) {
+    const counts = new Map();
+    trips.forEach((trip) => {
+        const label = getDisplayTripStatus(trip.status);
+        counts.set(label, (counts.get(label) || 0) + 1);
+    });
+    return Array.from(counts.entries()).map(([name, value]) => ({ name, value }));
+}
+
+function buildCompanyRouteSeries(trips) {
+    const counts = new Map();
+    trips.forEach((trip) => {
+        const label = (trip.from_location && trip.to_location)
+            ? `${trip.from_location} -> ${trip.to_location}`
+            : trip.route_name || trip.routeId || "Unassigned Route";
+        counts.set(label, (counts.get(label) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+        .map(([name, tripsCount]) => ({ name, trips: tripsCount }))
+        .sort((a, b) => b.trips - a.trips)
+        .slice(0, 6);
+}
+
+function buildCompanyReportMetrics(trips, period) {
+    const scopedTrips = filterCompanyTripsByPeriod(trips, period);
+    const completedTrips = scopedTrips.filter((trip) => ["ended", "completed"].includes(trip.status)).length;
+    const activeTrips = scopedTrips.filter((trip) => trip.status === "active").length;
+    const passengers = scopedTrips.reduce((sum, trip) => sum + Number(trip.passengers || 0), 0);
+
+    return {
+        scopedTrips,
+        metrics: {
+            totalTrips: scopedTrips.length,
+            completedTrips,
+            activeTrips,
+            passengers,
+        },
+        trendSeries: buildCompanyTrendSeries(trips, period),
+        statusSeries: buildCompanyStatusSeries(scopedTrips),
+        routeSeries: buildCompanyRouteSeries(scopedTrips),
+    };
+}
+
+function exportCompanyReportPdf({ title, subtitle, summaryRows, detailRows, fileName }) {
+    const doc = new jsPDF();
+    let y = 18;
+
+    doc.setFontSize(18);
+    doc.text(title, 14, y);
+    y += 8;
+
+    doc.setFontSize(11);
+    doc.setTextColor(90, 105, 122);
+    doc.text(subtitle, 14, y);
+    y += 12;
+
+    doc.setTextColor(15, 23, 42);
+    doc.setFontSize(13);
+    doc.text("Summary", 14, y);
+    y += 8;
+
+    doc.setFontSize(11);
+    summaryRows.forEach((row) => {
+        doc.text(`${row.label}: ${row.value}`, 16, y);
+        y += 7;
+    });
+
+    y += 4;
+    doc.setFontSize(13);
+    doc.text("Trips", 14, y);
+    y += 8;
+
+    doc.setFontSize(10);
+    detailRows.forEach((row, index) => {
+        const line = `${index + 1}. ${row.tripCode} | ${row.route} | ${row.status} | ${row.date}`;
+        const wrapped = doc.splitTextToSize(line, 180);
+        if (y + wrapped.length * 6 > 280) {
+            doc.addPage();
+            y = 18;
+        }
+        doc.text(wrapped, 16, y);
+        y += wrapped.length * 6 + 2;
+    });
+
+    doc.save(fileName);
+}
+
+function liftPanel(event, entering) {
+    event.currentTarget.style.transform = entering ? "translateY(-4px)" : "translateY(0)";
+    event.currentTarget.style.boxShadow = entering
+        ? "0 18px 34px rgba(15,23,42,.14)"
+        : "0 4px 20px rgba(0,0,0,.06)";
+}
+
 // ═══════════════════════════════════════════════════════════
 // SHARED HELPER: AUTOCOMPLETE INPUT
 // ═══════════════════════════════════════════════════════════
@@ -4681,8 +4858,10 @@ function Dashboard({ buses, drivers, routes, trips, company, setPage }) {
     const todayTrips = trips.filter(t => t.created_at && t.created_at.startsWith(todayStr));
     const activeBuses = buses.filter(b => b.status === "active").length;
     const onDuty = drivers.filter(d => d.status === "on-duty").length;
-    const totalRev = trips.filter(t => t.status === "ended").reduce((s, t) => s + (t.revenue || 0), 0);
     const inProgress = trips.filter(t => t.status === "active").length;
+    const completedTrips = trips.filter(t => t.status === "ended" || t.status === "completed").length;
+    const weeklyTrend = useMemo(() => buildCompanyTrendSeries(trips, "weekly"), [trips]);
+    const statusSeries = useMemo(() => buildCompanyStatusSeries(trips), [trips]);
 
     return (
         <div>
@@ -4714,22 +4893,66 @@ function Dashboard({ buses, drivers, routes, trips, company, setPage }) {
             {/* Stat Cards */}
             <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: 22 }}>
                 {[
-                    { emoji: "◈", label: "Total Buses", value: buses.length, sub: `${activeBuses} active` },
-                    { emoji: "◉", label: "Drivers", value: drivers.length, sub: `${onDuty} on duty` },
-                    { emoji: "◎", label: "Routes", value: routes.length, sub: `${routes.filter(r => r.status === "active").length} active` },
-                    { emoji: "▤", label: "Today's Trips", value: todayTrips.length, sub: `${inProgress} in progress` },
-                    { emoji: "₹", label: "Total Revenue", value: `₹${totalRev.toLocaleString()}`, sub: "All time" },
+                    { label: "Total Buses", value: buses.length, sub: `${activeBuses} active`, Icon: BusFront },
+                    { label: "Drivers", value: drivers.length, sub: `${onDuty} on duty`, Icon: Users },
+                    { label: "Routes", value: routes.length, sub: `${routes.filter(r => r.status === "active").length} active`, Icon: Route },
+                    { label: "Today's Trips", value: todayTrips.length, sub: `${inProgress} in progress`, Icon: Radio },
+                    { label: "Completed Trips", value: completedTrips, sub: "Closed trips so far", Icon: CheckCircle2 },
                 ].map(s => (
                     <div key={s.label} style={{
                         background: "rgba(255, 255, 255, 0.85)", backdropFilter: "blur(8px)", borderRadius: 14, padding: "16px 20px",
-                        boxShadow: "0 2px 10px rgba(0,0,0,.06)", flex: 1, minWidth: 140,
-                    }}>
-                        <div style={{ fontSize: 20, marginBottom: 6, opacity: 0.5 }}>{s.emoji}</div>
+                        boxShadow: "0 4px 20px rgba(0,0,0,.06)", flex: 1, minWidth: 140, transition: "transform .18s ease, box-shadow .18s ease",
+                    }} onMouseEnter={e => liftPanel(e, true)} onMouseLeave={e => liftPanel(e, false)}>
+                        <div style={{ width: 42, height: 42, borderRadius: 14, background: "#eef2ff", display: "grid", placeItems: "center", color: "#4f46e5", marginBottom: 8 }}>
+                            <s.Icon size={18} />
+                        </div>
                         <div style={{ fontSize: 22, fontWeight: 800, color: "#0f172a" }}>{s.value}</div>
                         <div style={{ fontSize: 13, fontWeight: 600, color: "#374151" }}>{s.label}</div>
                         <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 2 }}>{s.sub}</div>
                     </div>
                 ))}
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1.2fr .8fr", gap: 18, marginBottom: 22 }}>
+                <div style={{ background: "rgba(255, 255, 255, 0.85)", backdropFilter: "blur(8px)", borderRadius: 16, padding: 18, boxShadow: "0 4px 20px rgba(0,0,0,.06)", transition: "transform .18s ease, box-shadow .18s ease" }} onMouseEnter={e => liftPanel(e, true)} onMouseLeave={e => liftPanel(e, false)}>
+                    <div style={{ fontWeight: 800, fontSize: 15, color: "#0f172a" }}>Weekly Trip Trend</div>
+                    <div style={{ marginTop: 4, fontSize: 12, color: "#64748b" }}>Track trip movement and completed-trip count over the last 7 days.</div>
+                    <div style={{ width: "100%", height: 250, marginTop: 14 }}>
+                        <ResponsiveContainer>
+                            <AreaChart data={weeklyTrend}>
+                                <defs>
+                                    <linearGradient id="companyTripTrendFill" x1="0" y1="0" x2="0" y2="1">
+                                        <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.35} />
+                                        <stop offset="95%" stopColor="#4f46e5" stopOpacity={0.04} />
+                                    </linearGradient>
+                                </defs>
+                                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                                <XAxis dataKey="label" tick={{ fill: "#64748b", fontSize: 12 }} />
+                                <YAxis tick={{ fill: "#64748b", fontSize: 12 }} />
+                                <Tooltip />
+                                <Area type="monotone" dataKey="trips" stroke="#4f46e5" fill="url(#companyTripTrendFill)" strokeWidth={3} />
+                                <Area type="monotone" dataKey="completed" stroke="#16a34a" fillOpacity={0} strokeWidth={2} />
+                            </AreaChart>
+                        </ResponsiveContainer>
+                    </div>
+                </div>
+
+                <div style={{ background: "rgba(255, 255, 255, 0.85)", backdropFilter: "blur(8px)", borderRadius: 16, padding: 18, boxShadow: "0 4px 20px rgba(0,0,0,.06)", transition: "transform .18s ease, box-shadow .18s ease" }} onMouseEnter={e => liftPanel(e, true)} onMouseLeave={e => liftPanel(e, false)}>
+                    <div style={{ fontWeight: 800, fontSize: 15, color: "#0f172a" }}>Trip Status Split</div>
+                    <div style={{ marginTop: 4, fontSize: 12, color: "#64748b" }}>A quick look at active, completed, and scheduled trips.</div>
+                    <div style={{ width: "100%", height: 250, marginTop: 14 }}>
+                        <ResponsiveContainer>
+                            <PieChart>
+                                <Pie data={statusSeries} dataKey="value" nameKey="name" innerRadius={50} outerRadius={86} paddingAngle={3}>
+                                    {statusSeries.map((entry, index) => (
+                                        <Cell key={entry.name} fill={REPORT_THEME_COLORS[index % REPORT_THEME_COLORS.length]} />
+                                    ))}
+                                </Pie>
+                                <Tooltip />
+                            </PieChart>
+                        </ResponsiveContainer>
+                    </div>
+                </div>
             </div>
 
             {/* Two tables side by side */}
@@ -5561,51 +5784,129 @@ function LiveTracking({ buses, drivers }) {
 // 8. REPORTS — Creative redesign
 // ═══════════════════════════════════════════════════════════
 function Reports({ trips, buses, drivers, routes }) {
-    const completed = trips.filter(t => t.status === "ended");
-    const inProgress = trips.filter(t => t.status === "active");
-    const totalRev = completed.reduce((s, t) => s + (t.revenue || 0), 0);
-    const totalPax = completed.reduce((s, t) => s + (t.passengers || 0), 0);
+    const [period, setPeriod] = useState("daily");
+    const report = useMemo(() => buildCompanyReportMetrics(trips, period), [trips, period]);
+    const activeBuses = buses.filter(b => b.status === "active").length;
+    const onDutyDrivers = drivers.filter(d => d.status === "on-duty").length;
+
+    const downloadPdf = () => {
+        exportCompanyReportPdf({
+            title: `${period[0].toUpperCase()}${period.slice(1)} Company Report`,
+            subtitle: `Generated on ${new Date().toLocaleString("en-IN")}`,
+            summaryRows: [
+                { label: "Period", value: period },
+                { label: "Trips", value: report.metrics.totalTrips },
+                { label: "Completed Trips", value: report.metrics.completedTrips },
+                { label: "Active Trips", value: report.metrics.activeTrips },
+                { label: "Passengers", value: report.metrics.passengers.toLocaleString("en-IN") },
+                { label: "Active Buses", value: activeBuses },
+                { label: "Drivers On Duty", value: onDutyDrivers },
+            ],
+            detailRows: report.scopedTrips.slice(0, 30).map((trip) => ({
+                tripCode: trip.trip_code || "NA",
+                route: (trip.from_location && trip.to_location) ? `${trip.from_location} -> ${trip.to_location}` : "Unassigned Route",
+                status: getDisplayTripStatus(trip.status),
+                date: getCompanyTripDate(trip).toLocaleString("en-IN"),
+            })),
+            fileName: `company-${period}-report.pdf`,
+        });
+    };
 
     return (
         <div>
             <div style={PG.hdr}>
                 <div>
-                    <h2 style={PG.title}>📊 Reports</h2>
-                    <p style={PG.sub}>{completed.length} completed trips · ₹{totalRev.toLocaleString()} total revenue</p>
+                    <h2 style={PG.title}>Reports & Analytics</h2>
+                    <p style={PG.sub}>Switch between daily, weekly, and monthly trip reports and export them as PDF.</p>
                 </div>
-                {inProgress.length > 0 && (
-                    <span style={{ background: "#dbeafe", color: "#1e40af", padding: "6px 14px", borderRadius: 10, fontSize: 13, fontWeight: 700 }}>
-                        🔵 {inProgress.length} trip{inProgress.length > 1 ? "s" : ""} in progress
-                    </span>
-                )}
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+                    <div style={{ display: "flex", gap: 6, background: "#fff", padding: 6, borderRadius: 12, boxShadow: "0 2px 10px rgba(0,0,0,.06)" }}>
+                        {REPORT_PERIOD_OPTIONS.map((option) => (
+                            <button
+                                key={option.key}
+                                onClick={() => setPeriod(option.key)}
+                                style={{
+                                    ...B.sm,
+                                    background: period === option.key ? "#4f46e5" : "#f8fafc",
+                                    color: period === option.key ? "#fff" : "#475569",
+                                    padding: "8px 14px",
+                                }}
+                            >
+                                {option.label}
+                            </button>
+                        ))}
+                    </div>
+                    <button onClick={downloadPdf} style={{ ...B.primary, display: "inline-flex", alignItems: "center", gap: 8 }}><FileText size={15} /> Download PDF</button>
+                </div>
             </div>
 
-            {/* Summary cards */}
             <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: 24 }}>
                 {[
-                    { emoji: "✅", label: "Completed Trips", value: completed.length },
-                    { emoji: "👥", label: "Total Passengers", value: totalPax.toLocaleString() },
-                    { emoji: "💰", label: "Total Revenue", value: `₹${totalRev.toLocaleString()}` },
-                    { emoji: "📊", label: "Avg Revenue/Trip", value: completed.length ? `₹${Math.round(totalRev / completed.length)}` : "—" },
-                    { emoji: "🚌", label: "Buses Active", value: `${buses.filter(b => b.status === "active").length}/${buses.length}` },
-                    { emoji: "🗺", label: "Routes Running", value: `${routes.filter(r => r.status === "active").length}/${routes.length}` },
+                    { label: "Trips", value: report.metrics.totalTrips, Icon: BusFront },
+                    { label: "Completed Trips", value: report.metrics.completedTrips, Icon: CheckCircle2 },
+                    { label: "Active Trips", value: report.metrics.activeTrips, Icon: Radio },
+                    { label: "Passengers", value: report.metrics.passengers.toLocaleString("en-IN"), Icon: Users },
+                    { label: "Buses Active", value: `${buses.filter(b => b.status === "active").length}/${buses.length}`, Icon: BusFront },
+                    { label: "Drivers On Duty", value: `${onDutyDrivers}/${drivers.length}`, Icon: Users },
                 ].map(s => (
                     <div key={s.label} style={{
                         background: "white", borderRadius: 14, padding: "16px 20px",
-                        boxShadow: "0 2px 10px rgba(0,0,0,.06)", flex: 1, minWidth: 140,
-                    }}>
-                        <div style={{ fontSize: 24, marginBottom: 6 }}>{s.emoji}</div>
+                        boxShadow: "0 4px 20px rgba(0,0,0,.06)", flex: 1, minWidth: 140, transition: "transform .18s ease, box-shadow .18s ease",
+                    }} onMouseEnter={e => liftPanel(e, true)} onMouseLeave={e => liftPanel(e, false)}>
+                        <div style={{ width: 42, height: 42, borderRadius: 14, background: "#eef2ff", display: "grid", placeItems: "center", color: "#4f46e5", marginBottom: 8 }}>
+                            <s.Icon size={18} />
+                        </div>
                         <div style={{ fontSize: 22, fontWeight: 800, color: "#0f172a" }}>{s.value}</div>
                         <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>{s.label}</div>
                     </div>
                 ))}
             </div>
 
-            {/* Full trip log */}
+            <div style={{ display: "grid", gridTemplateColumns: "1.1fr .9fr", gap: 18, marginBottom: 24 }}>
+                <div style={{ background: "#fff", borderRadius: 18, padding: 18, boxShadow: "0 4px 20px rgba(0,0,0,.06)", transition: "transform .18s ease, box-shadow .18s ease" }} onMouseEnter={e => liftPanel(e, true)} onMouseLeave={e => liftPanel(e, false)}>
+                    <div style={{ fontWeight: 800, fontSize: 15, color: "#0f172a" }}>Trip Trend</div>
+                    <div style={{ marginTop: 4, fontSize: 12, color: "#64748b" }}>Trips and completed-trip comparison for the selected report window.</div>
+                    <div style={{ width: "100%", height: 250, marginTop: 14 }}>
+                        <ResponsiveContainer>
+                            <AreaChart data={report.trendSeries}>
+                                <defs>
+                                    <linearGradient id="companyReportTrendFill" x1="0" y1="0" x2="0" y2="1">
+                                        <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.35} />
+                                        <stop offset="95%" stopColor="#4f46e5" stopOpacity={0.04} />
+                                    </linearGradient>
+                                </defs>
+                                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                                <XAxis dataKey="label" tick={{ fill: "#64748b", fontSize: 12 }} />
+                                <YAxis tick={{ fill: "#64748b", fontSize: 12 }} />
+                                <Tooltip />
+                                <Area type="monotone" dataKey="trips" stroke="#4f46e5" fill="url(#companyReportTrendFill)" strokeWidth={3} />
+                                <Area type="monotone" dataKey="completed" stroke="#16a34a" fillOpacity={0} strokeWidth={2} />
+                            </AreaChart>
+                        </ResponsiveContainer>
+                    </div>
+                </div>
+
+                <div style={{ background: "#fff", borderRadius: 18, padding: 18, boxShadow: "0 4px 20px rgba(0,0,0,.06)", transition: "transform .18s ease, box-shadow .18s ease" }} onMouseEnter={e => liftPanel(e, true)} onMouseLeave={e => liftPanel(e, false)}>
+                    <div style={{ fontWeight: 800, fontSize: 15, color: "#0f172a" }}>Top Routes</div>
+                    <div style={{ marginTop: 4, fontSize: 12, color: "#64748b" }}>Most active routes inside the selected period.</div>
+                    <div style={{ width: "100%", height: 250, marginTop: 14 }}>
+                        <ResponsiveContainer>
+                            <BarChart data={report.routeSeries}>
+                                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                                <XAxis dataKey="name" tick={{ fill: "#64748b", fontSize: 11 }} />
+                                <YAxis tick={{ fill: "#64748b", fontSize: 12 }} />
+                                <Tooltip />
+                                <Bar dataKey="trips" fill="#16a34a" radius={[10, 10, 0, 0]} />
+                            </BarChart>
+                        </ResponsiveContainer>
+                    </div>
+                </div>
+            </div>
+
             <div style={TABLE.card}>
                 <div style={{ padding: "16px 20px", borderBottom: "1px solid #f1f5f9" }}>
-                    <span style={{ fontWeight: 700, fontSize: 14, color: "#0f172a" }}>📋 Trip Log</span>
-                    <span style={{ fontSize: 12, color: "#94a3b8", marginLeft: 10 }}>{trips.length} records</span>
+                    <span style={{ fontWeight: 700, fontSize: 14, color: "#0f172a" }}>Trip Log</span>
+                    <span style={{ fontSize: 12, color: "#94a3b8", marginLeft: 10 }}>{report.scopedTrips.length} records</span>
                 </div>
                 <div style={{ overflowX: "auto" }}>
                     <table style={TABLE.table}>
@@ -5616,22 +5917,20 @@ function Reports({ trips, buses, drivers, routes }) {
                             <th style={TABLE.th}>Driver</th>
                             <th style={TABLE.th}>Bus</th>
                             <th style={TABLE.th}>Passengers</th>
-                            <th style={TABLE.th}>Revenue</th>
                             <th style={TABLE.th}>Status</th>
                         </tr></thead>
                         <tbody>
-                            {trips.length === 0 && (
-                                <tr><td colSpan={8} style={{ padding: 28, textAlign: "center", color: "#94a3b8" }}>No trips recorded yet.</td></tr>
+                            {report.scopedTrips.length === 0 && (
+                                <tr><td colSpan={7} style={{ padding: 28, textAlign: "center", color: "#94a3b8" }}>No trips recorded for the selected period.</td></tr>
                             )}
-                            {trips.map(t => (
+                            {report.scopedTrips.map(t => (
                                 <tr key={t.trip_code} onMouseEnter={e => e.currentTarget.style.background = "#f8fafc"} onMouseLeave={e => e.currentTarget.style.background = ""}>
                                     <td style={TABLE.td}><code style={{ background: "#eef2ff", color: "#4f46e5", padding: "2px 8px", borderRadius: 6, fontSize: 12 }}>{t.trip_code}</code></td>
-                                    <td style={TABLE.td}>{t.from_location} → {t.to_location}</td>
-                                    <td style={TABLE.td}>{t.created_at ? new Date(t.created_at).toLocaleDateString() : "—"}</td>
+                                    <td style={TABLE.td}>{t.from_location} -> {t.to_location}</td>
+                                    <td style={TABLE.td}>{t.created_at ? new Date(t.created_at).toLocaleDateString("en-IN") : "—"}</td>
                                     <td style={TABLE.td}>{t.driver_name || "—"}</td>
                                     <td style={TABLE.td}>{t.bus_number || "—"}</td>
                                     <td style={TABLE.td}>{t.passengers || "—"}</td>
-                                    <td style={TABLE.td}><strong style={{ color: t.revenue ? "#10b981" : "#94a3b8" }}>{t.revenue ? `₹${t.revenue}` : "—"}</strong></td>
                                     <td style={TABLE.td}><Badge val={t.status} /></td>
                                 </tr>
                             ))}
