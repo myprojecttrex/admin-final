@@ -27,6 +27,9 @@ function PasswordChangeGate({ user, onPasswordChanged, onLogout }) {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -100,18 +103,30 @@ function PasswordChangeGate({ user, onPasswordChanged, onLogout }) {
         <form onSubmit={submit} style={{ display: "grid", gap: 16 }}>
           <label style={{ display: "grid", gap: 6 }}>
             <span style={{ fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: .6 }}>Current Password</span>
-            <input type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)}
-              style={{ padding: "12px 14px", borderRadius: 10, border: "1px solid #cbd5e1", fontSize: 14 }} />
+            <PasswordField
+              value={currentPassword}
+              onChange={setCurrentPassword}
+              visible={showCurrentPassword}
+              onToggle={() => setShowCurrentPassword((value) => !value)}
+            />
           </label>
           <label style={{ display: "grid", gap: 6 }}>
             <span style={{ fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: .6 }}>New Password</span>
-            <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)}
-              style={{ padding: "12px 14px", borderRadius: 10, border: "1px solid #cbd5e1", fontSize: 14 }} />
+            <PasswordField
+              value={newPassword}
+              onChange={setNewPassword}
+              visible={showNewPassword}
+              onToggle={() => setShowNewPassword((value) => !value)}
+            />
           </label>
           <label style={{ display: "grid", gap: 6 }}>
             <span style={{ fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: .6 }}>Confirm Password</span>
-            <input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)}
-              style={{ padding: "12px 14px", borderRadius: 10, border: "1px solid #cbd5e1", fontSize: 14 }} />
+            <PasswordField
+              value={confirmPassword}
+              onChange={setConfirmPassword}
+              visible={showConfirmPassword}
+              onToggle={() => setShowConfirmPassword((value) => !value)}
+            />
           </label>
 
           {error && (
@@ -149,6 +164,28 @@ function PasswordChangeGate({ user, onPasswordChanged, onLogout }) {
           Sign Out
         </button>
       </div>
+    </div>
+  );
+}
+
+function PasswordField({ value, onChange, visible, onToggle }) {
+  return (
+    <div style={{ position: "relative" }}>
+      <input
+        type={visible ? "text" : "password"}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        style={{ padding: "12px 14px", paddingRight: 44, borderRadius: 10, border: "1px solid #cbd5e1", fontSize: 14, width: "100%", boxSizing: "border-box" }}
+      />
+      <button
+        type="button"
+        onClick={onToggle}
+        style={{ position: "absolute", right: 14, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", color: "#9ca3af", padding: 0, display: "flex" }}
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          {visible ? <><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" /><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" /><line x1="1" y1="1" x2="23" y2="23" /></> : <><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></>}
+        </svg>
+      </button>
     </div>
   );
 }

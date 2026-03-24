@@ -5771,6 +5771,46 @@ function LiveTracking({ buses, drivers }) {
     );
 }
 
+function TripWorkspace({ showToast, user, trips, fetchTrips, routes, drivers, buses }) {
+    const [section, setSection] = useState("trips");
+
+    return (
+        <div>
+            <div style={PG.hdr}>
+                <div>
+                    <h2 style={PG.title}>Trip</h2>
+                    <p style={PG.sub}>Manage trip entries and trip code actions from one tab.</p>
+                </div>
+                <div style={{ display: "flex", gap: 8, background: "#fff", padding: 6, borderRadius: 12, boxShadow: "0 4px 20px rgba(0,0,0,.06)" }}>
+                    {[
+                        { key: "trips", label: "Trips" },
+                        { key: "tripcodes", label: "Trip Codes" },
+                    ].map((item) => (
+                        <button
+                            key={item.key}
+                            onClick={() => setSection(item.key)}
+                            style={{
+                                ...B.sm,
+                                background: section === item.key ? "#4f46e5" : "#f8fafc",
+                                color: section === item.key ? "#fff" : "#475569",
+                                padding: "8px 14px",
+                            }}
+                        >
+                            {item.label}
+                        </button>
+                    ))}
+                </div>
+            </div>
+
+            {section === "trips" ? (
+                <TripManagement showToast={showToast} user={user} trips={trips} fetchTrips={fetchTrips} routes={routes} />
+            ) : (
+                <TripCodeManagerBackend drivers={drivers} buses={buses} user={user} routes={routes} />
+            )}
+        </div>
+    );
+}
+
 // TripCodeManager is now powered by the MySQL backend — imported from TripCodeManager.js
 
 
@@ -6100,8 +6140,7 @@ export default function CompanyAdmin({ user, onLogout }) {
         { key: "buses", icon: "◈", label: "Buses" },
         { key: "drivers", icon: "◉", label: "Drivers" },
 
-        { key: "trips", icon: "▤", label: "Trips" },
-        { key: "tripcodes", icon: "⬡", label: "Trip Codes" },
+        { key: "trips", icon: "▤", label: "Trip" },
         { key: "tracking", icon: "◎", label: "Live Tracking" },
         { key: "reports", icon: "▦", label: "Reports" },
         { key: "profile", icon: "⬢", label: "Profile" },
@@ -6115,8 +6154,7 @@ export default function CompanyAdmin({ user, onLogout }) {
             case "buses": return <BusManagement buses={buses} setBuses={setBuses} drivers={drivers} routes={routes} showToast={showToast} refreshData={refreshData} />;
             case "drivers": return <DriverManagement drivers={drivers} setDrivers={setDrivers} buses={buses} showToast={showToast} refreshData={refreshData} />;
 
-            case "trips": return <TripManagement showToast={showToast} user={user} trips={trips} fetchTrips={fetchTrips} routes={routes} />;
-            case "tripcodes": return <TripCodeManagerBackend drivers={drivers} buses={buses} user={user} routes={routes} />;
+            case "trips": return <TripWorkspace showToast={showToast} user={user} trips={trips} fetchTrips={fetchTrips} routes={routes} drivers={drivers} buses={buses} />;
             case "tracking": return <LiveTracking buses={buses} drivers={drivers} />;
             case "reports": return <Reports trips={trips} buses={buses} drivers={drivers} routes={routes} />;
             case "profile": return <CompanyProfile company={company} setCompany={setCompany} showToast={showToast} />;
